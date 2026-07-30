@@ -178,6 +178,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
 
+        // Version up top, disabled. Nowhere else in the UI says which build is
+        // running, and it's the first thing a bug report needs.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let about = NSMenuItem(title: "Snipper \(version ?? "—")", action: nil, keyEquivalent: "")
+        about.isEnabled = false
+        menu.addItem(about)
+        menu.addItem(.separator())
+
         let capture = NSMenuItem(title: "Capture Selection", action: #selector(capture), keyEquivalent: "s")
         capture.keyEquivalentModifierMask = [.shift, .option]
         capture.target = self

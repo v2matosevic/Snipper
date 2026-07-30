@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Snipper doesn't work the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: if a shortcut does nothing at all, it's usually another
+        app holding the same combo. Open **Console.app**, filter on `Snipper`,
+        and look for a "failed to register" line.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+      placeholder: |
+        1. Pressed ⇧⌥S and dragged a region over …
+        2. Expected the snip on the clipboard
+        3. Instead …
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Built from source (./build.sh)
+        - Downloaded a build from Releases
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Snipper version
+      description: Shown at the top of the menu when you click the menu-bar icon.
+      placeholder: "1.4"
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output (optional)
+      description: >
+        Any lines from Console.app filtered on `Snipper`. Paste as text, not a
+        screenshot — this is a screenshot app, we appreciate the irony.
+      render: text

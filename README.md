@@ -145,6 +145,18 @@ private let modifiers     = UInt32(shiftKey | optionKey)  // Carbon modifier fla
 If a combo is already claimed by another app, registration fails silently apart
 from a line in `Console.app` — check there if a shortcut does nothing.
 
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| A shortcut does nothing | Another app holds the combo. Carbon registration fails silently apart from a line in **Console.app** — filter on `Snipper` and look for "failed to register", then rebind (above). |
+| Captures come out black, or nothing is saved | Screen Recording isn't granted, or was granted while the app was running. Enable Snipper under System Settings → Privacy & Security → **Screen Recording**, then quit and reopen it. |
+| Permission is asked for again after every rebuild | You're building without the stable signing identity. Run `./trust-cert.sh` once, then `./build.sh`. |
+| Recorded video from Netflix and friends is black | DRM. Those players black out their pixels for every screen recorder — the OS enforces it, no app can capture them. |
+| System audio isn't recorded | Check **Record System Audio** in the menu, and approve the one-time macOS audio-recording prompt on first use. |
+| Old snips are disappearing | Working as intended: captures older than 30 days go to the Trash. `defaults write com.version2.snipper retentionDays -int 90` to keep them longer, or `-int 0` to disable the sweep. |
+| ⇧⌥T finds no text | Vision OCR needs legible, roughly upright text. Very small or low-contrast text often fails — grab a larger region, or zoom in first. |
+
 ## How it works
 
 | File | Role |
@@ -163,6 +175,12 @@ from a line in `Console.app` — check there if a shortcut does nothing.
 Snipper captures through the `screencapture` tool rather than in-process, so it has
 no preflight permission gate — performing a capture is what registers it with macOS
 and triggers the Screen Recording prompt.
+
+## Contributing
+
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
+the build, the project layout, the conventions the code leans on, and a list of
+things worth picking up if you're looking for somewhere to start.
 
 ## License
 

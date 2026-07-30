@@ -1,0 +1,34 @@
+name: Feature request
+description: Suggest something Snipper should do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Snipper's north star is the loop from *something on screen* to
+        *something you can paste* — into a chat, a bug report, an AI prompt, a
+        terminal. Ideas that shorten that loop fit best; ideas that turn it into
+        a general image editor generally don't. See
+        [CONTRIBUTING.md](https://github.com/v2matosevic/Snipper/blob/main/CONTRIBUTING.md).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: >
+        The task, not the feature. Knowing what you're working around usually
+        surfaces a simpler answer than the one either of us started with.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Snipper to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead? (optional)

@@ -4,7 +4,7 @@ All notable changes to Snipper are documented here. This project follows
 [Semantic Versioning](https://semver.org) and the
 [Keep a Changelog](https://keepachangelog.com) format.
 
-## [Unreleased]
+## [1.4.0] — 2026-07-30
 
 ### Added
 - **⇧⌥T — copy text from a selection.** Drag over an error dialog, a stack
@@ -14,6 +14,8 @@ All notable changes to Snipper are documented here. This project follows
   framework, same as the editor's Copy Text button — the menu bar reports the
   result for a moment, since there's nothing else to show.
 - **Redo** in the markup editor (**⇧⌘Z**), next to Undo.
+- The running version is shown at the top of the menu — nothing else in the
+  UI said which build you had, which is the first thing a bug report needs.
 
 ### Fixed
 - **Two captures in the same second no longer destroy the second one.** The
