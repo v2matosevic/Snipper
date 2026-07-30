@@ -15,17 +15,20 @@ extension TrimEditorWindowController: EditorWindowController {}
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // ── Shortcuts ─────────────────────────────────────────────────────────
-    // ⇧⌥S snips, ⇧⌥D records (press again to stop). To rebind, change these
-    // constants (key codes are `kVK_ANSI_*`, modifiers are Carbon flags:
-    // shiftKey / optionKey / controlKey / cmdKey).
+    // ⇧⌥S snips, ⇧⌥D records (press again to stop), ⇧⌥T grabs text. To rebind,
+    // change these constants (key codes are `kVK_ANSI_*`, modifiers are Carbon
+    // flags: shiftKey / optionKey / controlKey / cmdKey).
     private let keyCode = UInt32(kVK_ANSI_S)
     private let recordKeyCode = UInt32(kVK_ANSI_D)
+    private let textKeyCode = UInt32(kVK_ANSI_T)
     private let modifiers = UInt32(shiftKey | optionKey)
     // ──────────────────────────────────────────────────────────────────────
 
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
     private var recordHotKey: HotKey?
+    private var textHotKey: HotKey?
+    private var isRecording = false
     private let screenshots = ScreenshotService()
     private lazy var recorder = RecordingService(saveDirectory: screenshots.saveDirectory)
     private lazy var retention = RetentionService(directory: screenshots.saveDirectory)
@@ -107,6 +110,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if recordHotKey == nil {
             NSLog("Snipper: failed to register ⇧⌥D (already claimed by another app?)")
         }
+        textHotKey = HotKey(keyCode: textKeyCode, modifiers: modifiers) { [weak self] in
+            self?.captureText()
+        }
+        if textHotKey == nil {
+            NSLog("Snipper: failed to register ⇧⌥T (already claimed by another app?)")
+        }
     }
 
     @objc private func capture() {
@@ -120,6 +129,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.toggle()
     }
 
+    /// ⇧⌥T: drag over an error dialog, stack trace or log and get the *text* on
+    /// the clipboard. Text pastes into an AI prompt far better than a picture of
+    /// text does, and this skips the editor entirely — no file, no preview.
+    @objc private func captureText() {
+        screenshots.captureText { [weak self] result in
+            switch result {
+            case .copied(let lines):
+                self?.flashStatus("text.viewfinder",
+                                  lines == 1 ? "Text copied" : "\(lines) lines copied")
+            case .noText:
+                self?.flashStatus("text.viewfinder", "No text found")
+            case .failed:
+                self?.flashStatus("exclamationmark.triangle", "Couldn't read text")
+            case .cancelled:
+                break
+            }
+        }
+    }
+
     @objc private func toggleAudio() {
         recorder.capturesAudio.toggle()
         UserDefaults.standard.set(recorder.capturesAudio, forKey: audioDefaultsKey)
@@ -130,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// menu item retitled — both so it's obvious a recording is live and how
     /// to end it.
     private func recordingStateChanged(_ recording: Bool) {
+        isRecording = recording
         if recording {
             setIcon("stop.circle.fill")
             statusItem.button?.contentTintColor = .systemRed
@@ -159,6 +188,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         record.target = self
         recordItem = record
         menu.addItem(record)
+
+        let text = NSMenuItem(title: "Copy Text from Selection", action: #selector(captureText), keyEquivalent: "t")
+        text.keyEquivalentModifierMask = [.shift, .option]
+        text.target = self
+        menu.addItem(text)
 
         let audio = NSMenuItem(title: "Record System Audio", action: #selector(toggleAudio), keyEquivalent: "")
         audio.target = self
@@ -252,5 +286,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setIcon(_ symbol: String) {
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Snipper")
+    }
+
+    /// Say what happened in the menu bar for a moment, then go back to normal.
+    /// The ⇧⌥T text grab has no preview and no file, so this is the only signal
+    /// that it worked.
+    private func flashStatus(_ symbol: String, _ message: String) {
+        setIcon(symbol)
+        statusItem.button?.title = " \(message)"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self, self.statusItem.button?.title == " \(message)" else { return }
+            self.statusItem.button?.title = ""
+            self.setIcon(self.isRecording ? "stop.circle.fill" : "camera.viewfinder")
+        }
     }
 }

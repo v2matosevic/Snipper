@@ -1,6 +1,5 @@
 import AppKit
 import CoreImage
-import Vision
 
 /// A lightweight markup editor for a freshly-captured snip. Opened from the
 /// pencil button on the corner thumbnail. Lets you draw rectangles, ellipses,
@@ -137,6 +136,12 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         let undo = toolButton("arrow.uturn.backward", "Undo", #selector(undoTapped))
         undo.keyEquivalent = "z"
         undo.keyEquivalentModifierMask = .command
+        undo.toolTip = "Undo (⌘Z)"
+
+        let redo = toolButton("arrow.uturn.forward", "Redo", #selector(redoTapped))
+        redo.keyEquivalent = "Z" // capital Z carries the shift
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.toolTip = "Redo (⇧⌘Z)"
 
         // OCR: extract the snip's text (error dialogs, logs) to the clipboard —
         // pasting text into an AI prompt beats pasting pixels.
@@ -148,7 +153,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         copy.keyEquivalent = "\r" // default button — Return copies
         copy.sizeToFit()
 
-        let stack = NSStackView(views: [tools, colorWell, widthSlider, undo, ocr])
+        let stack = NSStackView(views: [tools, colorWell, widthSlider, undo, redo, ocr])
         stack.orientation = .horizontal
         stack.spacing = 12
         stack.alignment = .centerY
@@ -204,6 +209,8 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
 
     @objc private func undoTapped() { canvas.undo() }
 
+    @objc private func redoTapped() { canvas.redo() }
+
     @objc private func copyPathTapped() {
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -215,31 +222,19 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     /// clipboard. The window stays open — OCR is usually a side-grab on the way
     /// to annotating.
     @objc private func ocrTapped() {
-        guard let cg = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            NSSound.beep(); return
-        }
         flashTitle("Reading text…", revertAfter: 0)
-        let request = VNRecognizeTextRequest { [weak self] request, _ in
-            let lines = (request.results as? [VNRecognizedTextObservation] ?? [])
-                .compactMap { $0.topCandidates(1).first?.string }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard !lines.isEmpty else {
-                    self.flashTitle("No text found")
-                    return
-                }
+        TextRecognizer.recognize(baseImage) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let text):
                 let pb = NSPasteboard.general
                 pb.clearContents()
-                pb.setString(lines.joined(separator: "\n"), forType: .string)
+                pb.setString(text, forType: .string)
                 self.flashTitle("Text copied")
-            }
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let handler = VNImageRequestHandler(cgImage: cg)
-            do { try handler.perform([request]) } catch {
-                DispatchQueue.main.async { [weak self] in self?.flashTitle("OCR failed") }
+            case .failure(.noText):
+                self.flashTitle("No text found")
+            case .failure:
+                self.flashTitle("OCR failed")
             }
         }
     }
@@ -256,14 +251,23 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func copyTapped() {
-        guard let image = flattened() else { NSSound.beep(); return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([image])
+        guard let rep = renderRep() else { NSSound.beep(); return }
+        Clipboard.copy(image: flattened(from: rep),
+                       pngData: rep.representation(using: .png, properties: [:]))
         window.performClose(nil)
     }
 
     @objc private func saveTapped() {
+        // Nothing drawn → don't rewrite the file. Re-encoding a PNG over itself
+        // gains nothing and only risks the original.
+        guard !canvas.annotations.isEmpty else {
+            if let data = try? Data(contentsOf: fileURL) {
+                Clipboard.copy(image: baseImage, pngData: data)
+            }
+            window.performClose(nil)
+            return
+        }
+
         guard let rep = renderRep(),
               let png = rep.representation(using: .png, properties: [:]) else {
             NSSound.beep(); return
@@ -275,11 +279,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
             NSSound.beep(); return
         }
         // Keep the app's clipboard-first habit: a saved annotation is also copied.
-        let image = NSImage(size: rep.size)
-        image.addRepresentation(rep)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([image])
+        Clipboard.copy(image: flattened(from: rep), pngData: png)
         window.performClose(nil)
     }
 
@@ -287,7 +287,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
 
     /// Render base image + annotations into a bitmap at full pixel resolution.
     private func renderRep() -> NSBitmapImageRep? {
-        guard let rep = NSBitmapImageRep(
+        guard let base = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: Int(pixelSize.width),
             pixelsHigh: Int(pixelSize.height),
@@ -299,6 +299,12 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else { return nil }
+
+        // Render in the snip's own color space. `screencapture` writes Display
+        // P3 on a wide-gamut Mac; flattening through deviceRGB pulled saturated
+        // colors toward sRGB, so saving an annotated UI screenshot quietly
+        // changed the very colors it was taken to document.
+        let rep = sourceColorSpace.flatMap { base.retagging(with: $0) } ?? base
         // 1 point == 1 pixel so the exported PNG carries no surprise DPI scaling.
         rep.size = pixelSize
 
@@ -318,8 +324,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         return rep
     }
 
-    private func flattened() -> NSImage? {
-        guard let rep = renderRep() else { return nil }
+    private func flattened(from rep: NSBitmapImageRep) -> NSImage {
         let image = NSImage(size: rep.size)
         image.addRepresentation(rep)
         return image
@@ -347,6 +352,14 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         }
         return image.size
     }
+
+    /// Color space of the snip as captured, read off its widest bitmap rep.
+    private var sourceColorSpace: NSColorSpace? {
+        baseImage.representations
+            .compactMap { $0 as? NSBitmapImageRep }
+            .max(by: { $0.pixelsWide < $1.pixelsWide })?
+            .colorSpace
+    }
 }
 
 /// The drawing surface: paints the base image plus the live annotation list and
@@ -358,6 +371,9 @@ final class AnnotationCanvasView: NSView {
 
     private(set) var annotations: [Annotation] = []
     private var current: Annotation?
+    /// Undone shapes, newest last. Cleared as soon as a new shape is drawn —
+    /// the usual "you branched, the redo tail is gone" rule.
+    private var undone: [Annotation] = []
 
     var tool: Tool = .rectangle
     var strokeColor: NSColor = .systemRed
@@ -544,7 +560,10 @@ final class AnnotationCanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let shape = current else { return }
         current = nil
-        if isMeaningful(shape) { annotations.append(shape) }
+        if isMeaningful(shape) {
+            annotations.append(shape)
+            undone.removeAll()
+        }
         needsDisplay = true
     }
 
@@ -563,10 +582,27 @@ final class AnnotationCanvasView: NSView {
     // MARK: - Editing
 
     func undo() {
-        guard !annotations.isEmpty else { return }
-        annotations.removeLast()
+        guard let last = annotations.popLast() else { return }
+        undone.append(last)
         needsDisplay = true
     }
 
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    func redo() {
+        guard let next = undone.popLast() else { return }
+        annotations.append(next)
+        needsDisplay = true
+    }
+
+    /// Esc cancels the shape being drawn. It deliberately does *not* close the
+    /// window while finished work is on the canvas — losing a dozen annotations
+    /// to a stray keypress isn't a fair trade for a shortcut.
+    override func cancelOperation(_ sender: Any?) {
+        if current != nil {
+            current = nil
+            needsDisplay = true
+            return
+        }
+        guard annotations.isEmpty else { NSSound.beep(); return }
+        onCancel?()
+    }
 }

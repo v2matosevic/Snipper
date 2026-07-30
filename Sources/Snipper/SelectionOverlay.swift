@@ -73,6 +73,9 @@ private final class OverlayView: NSView {
     private var dragCurrent: NSPoint?
     private var hoveredWindowRect: NSRect? // in view coordinates
     private var hoveredWindowCGRect: CGRect?
+    /// Pickable windows, front to back, snapshotted once per entry into window
+    /// mode. See `refreshWindowSnapshot()`.
+    private var windowSnapshot: [CGRect] = []
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -147,7 +150,10 @@ private final class OverlayView: NSView {
             mode = (mode == .region) ? .window : .region
             dragStart = nil
             dragCurrent = nil
-            if mode == .window { updateHoveredWindow(at: NSEvent.mouseLocation) }
+            if mode == .window {
+                refreshWindowSnapshot()
+                updateHoveredWindow(at: NSEvent.mouseLocation)
+            }
             needsDisplay = true
         default:
             super.keyDown(with: event)
@@ -191,36 +197,41 @@ private final class OverlayView: NSView {
 
     // MARK: - Window picking
 
-    /// Front-to-back hit test of on-screen windows at `point` (NS global
-    /// coords), skipping our own overlay panels and anything above the
-    /// normal layer (menu bar, status items) — but keeping the desktop
-    /// (negative layer), which makes "click the wallpaper" mean full screen.
-    private func updateHoveredWindow(at point: NSPoint) {
-        let cgPoint = CGPoint(x: point.x, y: Self.primaryHeight - point.y)
+    /// Snapshot the pickable on-screen windows, front to back, skipping our own
+    /// overlay panels and anything above the normal layer (menu bar, status
+    /// items) — but keeping the desktop (negative layer), which makes "click the
+    /// wallpaper" mean full screen.
+    ///
+    /// Taken once per entry into window mode: `CGWindowListCopyWindowInfo` is a
+    /// full cross-process window query, and running it from `mouseMoved` fired
+    /// it dozens of times a second for a list that can't change while a
+    /// screen-covering overlay owns the input.
+    private func refreshWindowSnapshot() {
         // windowNumber can fall outside CGWindowID's range (negative for
         // windows without a backing device, and huge sentinel values have
         // been seen in the wild) — a plain conversion traps, so keep only
         // exactly-representable numbers.
         let ourNumbers = Set(NSApp.windows.compactMap { CGWindowID(exactly: $0.windowNumber) })
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+            as? [[String: Any]] ?? []
 
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
-                as? [[String: Any]] else { return }
-
-        for entry in info {
+        windowSnapshot = info.compactMap { entry in
             guard let layer = entry[kCGWindowLayer as String] as? Int, layer <= 0,
                   let number = entry[kCGWindowNumber as String] as? CGWindowID,
                   !ourNumbers.contains(number),
-                  let boundsDict = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-            let cg = CGRect(x: boundsDict["X"] ?? 0, y: boundsDict["Y"] ?? 0,
-                            width: boundsDict["Width"] ?? 0, height: boundsDict["Height"] ?? 0)
-            guard cg.contains(cgPoint) else { continue }
-            hoveredWindowCGRect = cg
-            hoveredWindowRect = viewRect(fromCGRect: cg)
-            needsDisplay = true
-            return
+                  let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            return CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0,
+                          width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
         }
-        hoveredWindowCGRect = nil
-        hoveredWindowRect = nil
+    }
+
+    /// Front-to-back hit test of the snapshotted windows at `point` (NS global coords).
+    private func updateHoveredWindow(at point: NSPoint) {
+        let cgPoint = CGPoint(x: point.x, y: Self.primaryHeight - point.y)
+
+        let hit = windowSnapshot.first { $0.contains(cgPoint) }
+        hoveredWindowCGRect = hit
+        hoveredWindowRect = hit.map { viewRect(fromCGRect: $0) }
         needsDisplay = true
     }
 

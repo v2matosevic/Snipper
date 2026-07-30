@@ -11,8 +11,12 @@ the familiar crosshair (drag a region, or press **Space** to grab a whole window
 
 ## Features
 
-- **⇧⌥S** global shortcut — works in any app, and is rebindable.
+- **⇧⌥S** global shortcut — works in any app.
 - Native crosshair region select, or **Space** to capture a whole window.
+- **⇧⌥T copy text** — drag over an error dialog, stack trace or log and the
+  recognized **text** lands on the clipboard. No file, no preview, no editor:
+  the fastest path from something on screen to something you can paste into a
+  prompt. On-device via Apple's Vision framework.
 - **⇧⌥D screen recording** — a Snipper selection overlay (macOS won't do
   interactive *video* selection): drag a region, or press **Space** and click
   a window — the desktop counts, so that's full screen. The selection is
@@ -25,15 +29,17 @@ the familiar crosshair (drag a region, or press **Space** to grab a whole window
   QuickTime's native trim handles; a confirmed trim is exported losslessly
   and saved over the file.
 - **Auto-delete after 30 days** — snips and recordings are treated as
-  temporary and swept automatically (only Snipper's own files; configurable
-  via `defaults write com.version2.snipper retentionDays -int <days>`).
+  temporary and moved to the Trash automatically at launch, on wake, and
+  twice a day (only Snipper's own files; configurable via
+  `defaults write com.version2.snipper retentionDays -int <days>`).
 - Copies to the clipboard **and** saves a timestamped PNG — or either on its own.
 - Floating bottom-right preview: click to mark up, hover to keep, ✕ to dismiss.
 - **Markup editor** — click the preview (or its pencil) to draw rectangles,
   ellipses, freehand, arrows, **blur out sensitive areas**, and drop
   **numbered step badges** (1, 2, 3… — perfect for "click here, then here"
   bug reports and AI prompts); then **Copy** the annotated image or **Save**
-  over the PNG.
+  over the PNG. Undo/redo with **⌘Z** / **⇧⌘Z**. Exports keep the snip's own
+  color space, so an annotated capture matches the original.
 - **Copy Text (OCR)** — one click in the editor extracts the snip's text
   (error dialogs, stack traces, logs) to the clipboard via Apple's Vision
   framework, fully on-device. Paste text into an AI prompt instead of pixels.
@@ -113,6 +119,9 @@ one-time consent (system audio recording) — approve it once and you're set.
   window (clicking the desktop records the full screen); **Esc** cancels.
   Recording starts right after the selection; **⇧⌥D** (or the menu item)
   stops it. The preview's click opens the **trim editor**.
+- **⇧⌥T** — copy the text out of a selection. Same crosshair; the recognized
+  text goes straight to the clipboard and nothing is saved. The menu-bar icon
+  reports the result for a moment.
 - The bottom-right preview: **click** to open the snip in the markup editor,
   **hover** to keep it on screen, **✕** to dismiss. It auto-dismisses after
   about 5 seconds.
@@ -123,20 +132,27 @@ one-time consent (system audio recording) — approve it once and you're set.
 
 ## Rebind the shortcuts
 
-Edit the constants at the top of `Sources/Snipper/AppDelegate.swift`, then rebuild:
+There's no preferences UI yet — rebinding means editing the constants at the top
+of `Sources/Snipper/AppDelegate.swift` and running `./build.sh` again:
 
 ```swift
 private let keyCode       = UInt32(kVK_ANSI_S)            // snip — any kVK_ANSI_* key code
 private let recordKeyCode = UInt32(kVK_ANSI_D)            // record
-private let modifiers     = UInt32(shiftKey | optionKey)  // Carbon modifier flags (both)
+private let textKeyCode   = UInt32(kVK_ANSI_T)            // copy text
+private let modifiers     = UInt32(shiftKey | optionKey)  // Carbon modifier flags (all three)
 ```
+
+If a combo is already claimed by another app, registration fails silently apart
+from a line in `Console.app` — check there if a shortcut does nothing.
 
 ## How it works
 
 | File | Role |
 |------|------|
-| `HotKey.swift` | System-wide hotkeys (⇧⌥S / ⇧⌥D) via Carbon `RegisterEventHotKey` — no Accessibility permission required. |
-| `ScreenshotService.swift` | Runs `screencapture -i -o -x` (silent) to a temp file, then routes it to the clipboard and/or `~/Pictures/Snipper`. |
+| `HotKey.swift` | System-wide hotkeys (⇧⌥S / ⇧⌥D / ⇧⌥T) via Carbon `RegisterEventHotKey` — no Accessibility permission required. |
+| `ScreenshotService.swift` | Runs `screencapture -i -o -x` (silent) to a temp file, then routes it to the clipboard and/or `~/Pictures/Snipper`. Also drives the ⇧⌥T text grab. |
+| `CaptureFile.swift` | Timestamped, collision-proof naming and the save-or-fail move shared by snips and recordings. |
+| `TextRecognizer.swift` | On-device OCR (Vision) plus the PNG-first clipboard write shared by every copy path. |
 | `SelectionOverlay.swift` | The recording selector — drag a region or Space-click a window; macOS refuses `-v` with `-i`, so this stands in for the native crosshair. |
 | `RecordingService.swift` | Runs `screencapture -v -k -R <rect>` on the selected rect; SIGINT stops and finalizes the movie. |
 | `TrimEditor.swift` | Post-recording player with QuickTime's native trim UI; lossless passthrough export over the original file. |

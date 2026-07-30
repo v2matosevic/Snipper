@@ -153,22 +153,7 @@ final class RecordingService {
     }
 
     private func persist(_ tempURL: URL) -> URL? {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: saveDirectory, withIntermediateDirectories: true)
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let destURL = saveDirectory.appendingPathComponent("Recording \(formatter.string(from: Date())).mov")
-
-        do {
-            try fm.moveItem(at: tempURL, to: destURL)
-            return destURL
-        } catch {
-            // Fall back to copy (e.g. cross-volume move failure).
-            try? fm.copyItem(at: tempURL, to: destURL)
-            try? fm.removeItem(at: tempURL)
-            return fm.fileExists(atPath: destURL.path) ? destURL : nil
-        }
+        CaptureFile.persist(tempURL, into: saveDirectory, prefix: "Recording", ext: "mov")
     }
 
     // MARK: - Poster frame

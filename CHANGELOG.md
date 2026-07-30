@@ -4,6 +4,53 @@ All notable changes to Snipper are documented here. This project follows
 [Semantic Versioning](https://semver.org) and the
 [Keep a Changelog](https://keepachangelog.com) format.
 
+## [Unreleased]
+
+### Added
+- **⇧⌥T — copy text from a selection.** Drag over an error dialog, a stack
+  trace, a log, and the recognized **text** lands on the clipboard. No file,
+  no preview, no editor: it's the fastest path from something on screen to
+  something you can paste into a prompt. On-device via Apple's Vision
+  framework, same as the editor's Copy Text button — the menu bar reports the
+  result for a moment, since there's nothing else to show.
+- **Redo** in the markup editor (**⇧⌘Z**), next to Undo.
+
+### Fixed
+- **Two captures in the same second no longer destroy the second one.** The
+  save path built a filename from a second-resolution timestamp; on collision
+  it deleted the new capture's temp file and returned the *existing* file as
+  if the save had succeeded — so the snip was lost and the preview and editor
+  opened the previous one. Captures now get a `(2)` suffix, and a failed save
+  reports failure instead of someone else's file.
+- **The clipboard no longer carries a huge uncompressed TIFF.** Snips were
+  put on the pasteboard as `NSImage`, which declares TIFF *only* — ~24 MB for
+  a Retina window grab whose PNG is 3 MB. Snipper now declares PNG first
+  (reusing the bytes `screencapture` already wrote, so there's no re-encode)
+  and keeps TIFF as a fallback. Pasting into browsers, chat inputs and design
+  tools moves a fraction of the data.
+- **Annotating no longer shifts a snip's colors.** The markup editor
+  flattened through `deviceRGB`, so saving a Display P3 capture on a
+  wide-gamut Mac pulled saturated colors toward sRGB — quietly changing the
+  colors the screenshot was taken to document. Export now renders in the
+  snip's own color space, and **Save** with nothing drawn no longer rewrites
+  the file at all.
+- **Esc in the markup editor no longer throws away your annotations.** It
+  cancels the shape you're drawing; with finished work on the canvas it
+  leaves the window alone (⌘W and the close button still close).
+- **Auto-delete actually runs on a laptop.** The twice-daily sweep was a
+  plain timer, which doesn't fire while the Mac is asleep and doesn't catch
+  up afterwards — so on a machine that sleeps nightly it was effectively
+  launch-only. It now also sweeps on wake.
+- **Auto-delete moves files to the Trash** instead of deleting them outright.
+  Same result, recoverable — it fires unattended on files you never chose to
+  remove.
+- Recording's window picker no longer runs a full window-list query on every
+  mouse move; the list is snapshotted once when you press Space.
+- A second **⇧⌥S** while the crosshair is already up no longer starts a
+  competing capture.
+- Capture filenames use a fixed locale, so a system set to a non-Gregorian
+  calendar doesn't write years like `2569`.
+
 ## [1.3.0] — 2026-07-02
 
 ### Added
