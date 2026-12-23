@@ -4,6 +4,12 @@ All notable changes to Snipper are documented here. This project follows
 [Semantic Versioning](https://semver.org) and the
 [Keep a Changelog](https://keepachangelog.com) format.
 
+## [Unreleased]
+
+### Fixed
+- Closing the markup editor with drawings on the canvas asks before discarding
+  them. The red close button used to drop them silently.
+
 ## [1.4.0] — 2026-07-30
 
 ### Added

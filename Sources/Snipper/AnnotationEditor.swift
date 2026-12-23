@@ -36,6 +36,9 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow!
     private var canvas: AnnotationCanvasView!
 
+    /// Set once the markup was copied or saved, so closing needs no question.
+    private var isFinished = false
+
     private let toolbarHeight: CGFloat = 48
 
     /// - Parameters:
@@ -64,6 +67,20 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.center()
         window.makeFirstResponder(canvas)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !isFinished, !canvas.annotations.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Discard your markup?"
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Discard Markup").hasDestructiveAction = true
+        alert.beginSheetModal(for: sender) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            self?.isFinished = true
+            sender.close()
+        }
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -254,6 +271,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         guard let rep = renderRep() else { NSSound.beep(); return }
         Clipboard.copy(image: flattened(from: rep),
                        pngData: rep.representation(using: .png, properties: [:]))
+        isFinished = true
         window.performClose(nil)
     }
 
@@ -280,6 +298,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         }
         // Keep the app's clipboard-first habit: a saved annotation is also copied.
         Clipboard.copy(image: flattened(from: rep), pngData: png)
+        isFinished = true
         window.performClose(nil)
     }
 
