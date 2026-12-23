@@ -36,6 +36,9 @@ final class RecordingService {
     /// one-time system-audio-recording consent prompt.
     var capturesAudio = true
 
+    /// When the recording in flight began.
+    private(set) var startedAt: Date?
+
     private enum Phase { case idle, selecting, recording }
     private var phase: Phase = .idle
     private var overlay: SelectionOverlay?
@@ -109,6 +112,7 @@ final class RecordingService {
         self.task = task
         recordingURL = tempURL
         phase = .recording
+        startedAt = Date()
         onStateChange?(true)
     }
 
@@ -130,6 +134,7 @@ final class RecordingService {
         task = nil
         recordingURL = nil
         phase = .idle
+        startedAt = nil
         onStateChange?(false)
 
         // No file (or an empty one) → the recorder died before producing

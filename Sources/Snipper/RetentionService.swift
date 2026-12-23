@@ -15,7 +15,7 @@ final class RetentionService {
     private static let defaultsKey = "retentionDays"
 
     private let directory: URL
-    private let days: Int
+    let days: Int
     private var timer: Timer?
 
     init(directory: URL) {
@@ -53,10 +53,7 @@ final class RetentionService {
                                                       includingPropertiesForKeys: [.creationDateKey],
                                                       options: .skipsHiddenFiles) else { return }
         for url in files {
-            let name = url.lastPathComponent
-            let isOurs = (name.hasPrefix("Snip ") && url.pathExtension == "png")
-                      || (name.hasPrefix("Recording ") && url.pathExtension == "mov")
-            guard isOurs,
+            guard CaptureFile.isCapture(url),
                   let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate,
                   created < cutoff else { continue }
             // Trash rather than delete: this fires unattended, on files the

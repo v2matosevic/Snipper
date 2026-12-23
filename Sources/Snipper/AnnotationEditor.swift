@@ -11,7 +11,7 @@ import CoreImage
 /// stays crisp. The flattened export is rendered at the image's true pixel
 /// resolution so an annotated Retina snip is exactly as sharp as the original.
 final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
-    enum Tool: Int { case rectangle = 0, ellipse, freehand, arrow, blur, step }
+    enum Tool: Int { case rectangle = 0, ellipse, freehand, arrow, text, blur, step, crop }
 
     /// One drawn shape. For rectangle/ellipse/arrow/blur `points` is
     /// [start, end]; for freehand it's every sampled point along the drag; for
@@ -22,6 +22,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         var points: [CGPoint]
         var color: NSColor
         var lineWidth: CGFloat
+        var text = ""
     }
 
     /// Called once the editor window has closed, so the owner can drop its
@@ -33,8 +34,8 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     private let fileURL: URL
     private let isTemporary: Bool
 
-    private var window: NSWindow!
-    private var canvas: AnnotationCanvasView!
+    private(set) var window: NSWindow!
+    private(set) var canvas: AnnotationCanvasView!
 
     /// Set once the markup was copied or saved, so closing needs no question.
     private var isFinished = false
@@ -70,6 +71,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        canvas.commitText()
         guard !isFinished, !canvas.annotations.isEmpty else { return true }
         let alert = NSAlert()
         alert.messageText = "Discard your markup?"
@@ -92,8 +94,10 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         let display = displaySize()
-        let contentSize = NSSize(width: display.width,
-                                 height: display.height + toolbarHeight)
+        // The toolbar sets the smallest window: a tiny snip used to cut it off.
+        let toolbar = buildToolbar()
+        let contentSize = NSSize(width: max(display.width, toolbar.fittingSize.width),
+                                 height: max(display.height, 160) + toolbarHeight)
 
         window = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
@@ -105,38 +109,34 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
 
-        let content = NSView(frame: NSRect(origin: .zero, size: contentSize))
-        content.wantsLayer = true
+        let content = FilledView(.underPageBackgroundColor)
+        content.frame = NSRect(origin: .zero, size: contentSize)
 
-        // Canvas fills everything below the toolbar.
-        canvas = AnnotationCanvasView(frame: NSRect(x: 0, y: 0,
+        canvas = AnnotationCanvasView(frame: NSRect(x: ((contentSize.width - display.width) / 2).rounded(),
+                                                    y: ((contentSize.height - toolbarHeight - display.height) / 2).rounded(),
                                                     width: display.width, height: display.height))
-        canvas.autoresizingMask = [.width, .height]
         canvas.configure(image: baseImage, color: .systemRed, lineWidth: 4, tool: .rectangle)
         canvas.onCancel = { [weak self] in self?.window.performClose(nil) }
         content.addSubview(canvas)
 
-        content.addSubview(buildToolbar(width: display.width))
+        toolbar.frame = NSRect(x: 0, y: contentSize.height - toolbarHeight, width: contentSize.width, height: toolbarHeight)
+        content.addSubview(toolbar)
         window.contentView = content
     }
 
-    private func buildToolbar(width: CGFloat) -> NSView {
-        let bar = NSView(frame: NSRect(x: 0, y: displaySize().height,
-                                       width: width, height: toolbarHeight))
-        bar.autoresizingMask = [.width, .minYMargin]
-        bar.wantsLayer = true
-        bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    private func buildToolbar() -> NSView {
+        let bar = FilledView(.windowBackgroundColor)
 
-        // Tool picker (radio-style): rectangle · ellipse · freehand · arrow.
         let tools = NSSegmentedControl(labels: [], trackingMode: .selectOne, target: self,
                                        action: #selector(toolChanged(_:)))
-        tools.segmentCount = 6
-        let symbols = ["rectangle", "circle", "scribble", "arrow.up.right",
-                       "circle.grid.3x3.fill", "1.circle"]
-        let names = ["Rectangle", "Ellipse", "Freehand", "Arrow", "Blur", "Step"]
+        tools.segmentCount = 8
+        let symbols = ["rectangle", "circle", "scribble", "arrow.up.right", "textformat",
+                       "circle.grid.3x3.fill", "1.circle", "crop"]
+        let names = ["Rectangle", "Ellipse", "Freehand", "Arrow", "Text", "Blur", "Numbered Step", "Crop"]
         for (i, sym) in symbols.enumerated() {
             tools.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: names[i]), forSegment: i)
-            tools.setWidth(40, forSegment: i)
+            tools.setWidth(36, forSegment: i)
+            tools.setToolTip(names[i], forSegment: i)
         }
         tools.selectedSegment = 0
         tools.sizeToFit()
@@ -149,6 +149,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         let widthSlider = NSSlider(value: 4, minValue: 1, maxValue: 24, target: self,
                                    action: #selector(widthChanged(_:)))
         widthSlider.isContinuous = true
+        widthSlider.toolTip = "Line and text size"
 
         let undo = toolButton("arrow.uturn.backward", "Undo", #selector(undoTapped))
         undo.keyEquivalent = "z"
@@ -170,7 +171,12 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         copy.keyEquivalent = "\r" // default button — Return copies
         copy.sizeToFit()
 
-        let stack = NSStackView(views: [tools, colorWell, widthSlider, undo, redo, ocr])
+        // Soaks up spare width, keeping drawing tools left and results right.
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+
+        let stack = NSStackView(views: [tools, colorWell, widthSlider, undo, redo, spacer, ocr])
         stack.orientation = .horizontal
         stack.spacing = 12
         stack.alignment = .centerY
@@ -193,7 +199,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
         bar.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: bar.trailingAnchor, constant: -14),
+            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -14),
             stack.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             colorWell.widthAnchor.constraint(equalToConstant: 38),
             colorWell.heightAnchor.constraint(equalToConstant: 24),
@@ -205,7 +211,8 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     private func toolButton(_ symbol: String, _ desc: String, _ action: Selector) -> NSButton {
         let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: desc)!,
                          target: self, action: action)
-        b.bezelStyle = .texturedRounded
+        b.isBordered = false
+        b.contentTintColor = .labelColor
         b.sizeToFit()
         return b
     }
@@ -213,6 +220,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     // MARK: - Toolbar actions
 
     @objc private func toolChanged(_ sender: NSSegmentedControl) {
+        canvas.commitText()
         canvas.tool = Tool(rawValue: sender.selectedSegment) ?? .rectangle
     }
 
@@ -268,6 +276,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func copyTapped() {
+        canvas.commitText()
         guard let rep = renderRep() else { NSSound.beep(); return }
         Clipboard.copy(image: flattened(from: rep),
                        pngData: rep.representation(using: .png, properties: [:]))
@@ -276,6 +285,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func saveTapped() {
+        canvas.commitText()
         // Nothing drawn → don't rewrite the file. Re-encoding a PNG over itself
         // gains nothing and only risks the original.
         guard !canvas.annotations.isEmpty else {
@@ -305,7 +315,7 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
     // MARK: - Flatten / export
 
     /// Render base image + annotations into a bitmap at full pixel resolution.
-    private func renderRep() -> NSBitmapImageRep? {
+    func renderRep() -> NSBitmapImageRep? {
         guard let base = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: Int(pixelSize.width),
@@ -340,7 +350,19 @@ final class AnnotationEditorWindowController: NSObject, NSWindowDelegate {
 
         ctx.flushGraphics()
         NSGraphicsContext.restoreGraphicsState()
-        return rep
+        return cropped(rep, scale: scale)
+    }
+
+    /// Cut the export down to the last crop drawn, on whole pixels.
+    private func cropped(_ rep: NSBitmapImageRep, scale: CGFloat) -> NSBitmapImageRep? {
+        guard let crop = canvas.cropRect else { return rep }
+        let full = CGRect(origin: .zero, size: pixelSize)
+        // The canvas counts from the bottom, bitmaps from the top.
+        let pixels = CGRect(x: crop.minX * scale, y: pixelSize.height - crop.maxY * scale,
+                            width: crop.width * scale, height: crop.height * scale)
+            .integral.intersection(full)
+        guard !pixels.isEmpty, let image = rep.cgImage?.cropping(to: pixels) else { return rep }
+        return NSBitmapImageRep(cgImage: image)
     }
 
     private func flattened(from rep: NSBitmapImageRep) -> NSImage {
@@ -389,6 +411,7 @@ final class AnnotationCanvasView: NSView {
     typealias Annotation = AnnotationEditorWindowController.Annotation
 
     private(set) var annotations: [Annotation] = []
+    private var textField: NSTextField?
     private var current: Annotation?
     /// Undone shapes, newest last. Cleared as soon as a new shape is drawn —
     /// the usual "you branched, the redo tail is gone" rule.
@@ -425,6 +448,20 @@ final class AnnotationCanvasView: NSView {
         var live = annotations
         if let current { live.append(current) }
         drawAnnotations(live, scale: 1)
+
+        // Dim what the crop leaves out.
+        if let crop = live.last(where: { $0.tool == .crop }) {
+            let outside = NSBezierPath(rect: bounds)
+            outside.append(NSBezierPath(rect: rect(crop.points[0], crop.points[1])))
+            outside.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(0.55).setFill()
+            outside.fill()
+        }
+    }
+
+    /// The part to keep, in canvas points. The newest crop wins; undo restores the last.
+    var cropRect: CGRect? {
+        annotations.last { $0.tool == .crop }.map { rect($0.points[0], $0.points[1]) }
     }
 
     /// Stroke every annotation. `scale` maps stored point coords to the target
@@ -435,6 +472,10 @@ final class AnnotationCanvasView: NSView {
             switch ann.tool {
             case .blur:
                 drawBlur(ann, scale: scale)
+            case .crop:
+                break
+            case .text:
+                drawText(ann, scale: scale)
             case .step:
                 stepNumber += 1
                 drawStep(ann, number: stepNumber, scale: scale)
@@ -465,6 +506,20 @@ final class AnnotationCanvasView: NSView {
         pixelated.draw(in: dest, from: src, operation: .sourceOver, fraction: 1,
                        respectFlipped: false,
                        hints: [.interpolation: NSImageInterpolation.none.rawValue])
+    }
+
+    private static func font(for lineWidth: CGFloat, scale: CGFloat) -> NSFont {
+        .systemFont(ofSize: (10 + lineWidth * 2.5) * scale, weight: .semibold)
+    }
+
+    /// Text with a white edge, so it reads on any screenshot. `points[0]` is its top left.
+    private func drawText(_ ann: Annotation, scale: CGFloat) {
+        let font = Self.font(for: ann.lineWidth, scale: scale)
+        let text = ann.text as NSString
+        let size = text.size(withAttributes: [.font: font])
+        let origin = CGPoint(x: ann.points[0].x * scale, y: ann.points[0].y * scale - size.height)
+        text.draw(at: origin, withAttributes: [.font: font, .strokeColor: NSColor.white, .strokeWidth: 22])
+        text.draw(at: origin, withAttributes: [.font: font, .foregroundColor: ann.color])
     }
 
     /// A filled circle badge with the step's number centered in white.
@@ -529,7 +584,7 @@ final class AnnotationCanvasView: NSView {
         case .arrow:
             guard pts.count >= 2 else { break }
             appendArrow(to: path, from: pts[0], to: pts[1], lineWidth: ann.lineWidth * scale)
-        case .blur, .step:
+        case .blur, .step, .text, .crop:
             break // drawn directly in drawAnnotations, never stroked as a path
         }
         return path
@@ -558,6 +613,14 @@ final class AnnotationCanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let p = clamp(convert(event.locationInWindow, from: nil))
+        if textField != nil {
+            commitText()
+            return
+        }
+        if tool == .text {
+            beginText(at: p)
+            return
+        }
         current = Annotation(tool: tool, points: [p, p], color: strokeColor, lineWidth: lineWidth)
         needsDisplay = true
     }
@@ -579,11 +642,49 @@ final class AnnotationCanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let shape = current else { return }
         current = nil
-        if isMeaningful(shape) {
-            annotations.append(shape)
-            undone.removeAll()
-        }
+        if isMeaningful(shape) { add(shape) }
         needsDisplay = true
+    }
+
+    func add(_ shape: Annotation) {
+        annotations.append(shape)
+        undone.removeAll()
+        needsDisplay = true
+    }
+
+    // MARK: - Text
+
+    private func beginText(at point: CGPoint) {
+        let font = Self.font(for: lineWidth, scale: 1)
+        let height = ceil(font.ascender - font.descender + font.leading) + 2
+        // Keep the line inside the picture when clicked near an edge.
+        let x = min(point.x, max(0, bounds.width - 60))
+        let y = min(max(point.y - height / 2, 0), max(0, bounds.height - height))
+        let field = NSTextField(frame: NSRect(x: x, y: y, width: max(60, bounds.width - x), height: height))
+        field.font = font
+        field.textColor = strokeColor
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.placeholderString = "Type, then press Return"
+        field.cell?.isScrollable = true
+        field.delegate = self
+        addSubview(field)
+        textField = field
+        window?.makeFirstResponder(field)
+    }
+
+    /// Turn the text being typed into a shape. Safe to call when there's none.
+    func commitText() {
+        guard let field = textField else { return }
+        textField = nil
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        field.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        guard !text.isEmpty else { return }
+        // Text fields inset their text by 2 points.
+        add(Annotation(tool: .text, points: [CGPoint(x: field.frame.minX + 2, y: field.frame.maxY)],
+                       color: field.textColor ?? strokeColor, lineWidth: lineWidth, text: text))
     }
 
     /// Drop accidental dot-clicks: a shape that never really moved.
@@ -623,5 +724,22 @@ final class AnnotationCanvasView: NSView {
         }
         guard annotations.isEmpty else { NSSound.beep(); return }
         onCancel?()
+    }
+}
+
+extension AnnotationCanvasView: NSTextFieldDelegate {
+    /// Return keeps the text and Esc drops it. Handled here so Return doesn't
+    /// also press the window's default button.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            commitText()
+        case #selector(NSResponder.cancelOperation(_:)):
+            (control as? NSTextField)?.stringValue = ""
+            commitText()
+        default:
+            return false
+        }
+        return true
     }
 }

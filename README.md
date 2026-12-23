@@ -17,6 +17,8 @@ the familiar crosshair (drag a region, or press **Space** to grab a whole window
   recognized **text** lands on the clipboard. No file, no preview, no editor:
   the fastest path from something on screen to something you can paste into a
   prompt. On-device via Apple's Vision framework.
+- **⇧⌥H history**: every screenshot and recording from the last 30 days, by day.
+  Click to edit, drag into any app, or hover to copy or trash.
 - **⇧⌥D screen recording** — a Snipper selection overlay (macOS won't do
   interactive *video* selection): drag a region, or press **Space** and click
   a window — the desktop counts, so that's full screen. The selection is
@@ -35,7 +37,7 @@ the familiar crosshair (drag a region, or press **Space** to grab a whole window
 - Copies to the clipboard **and** saves a timestamped PNG — or either on its own.
 - Floating bottom-right preview: click to mark up, hover to keep, ✕ to dismiss.
 - **Markup editor** — click the preview (or its pencil) to draw rectangles,
-  ellipses, freehand, arrows, **blur out sensitive areas**, and drop
+  ellipses, freehand, arrows and **text**, **crop**, **blur out sensitive areas**, and drop
   **numbered step badges** (1, 2, 3… — perfect for "click here, then here"
   bug reports and AI prompts); then **Copy** the annotated image or **Save**
   over the PNG. Undo/redo with **⌘Z** / **⇧⌘Z**. Exports keep the snip's own

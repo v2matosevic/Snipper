@@ -13,14 +13,29 @@ protocol EditorWindowController: AnyObject {
 extension AnnotationEditorWindowController: EditorWindowController {}
 extension TrimEditorWindowController: EditorWindowController {}
 
+/// Tells other apps (WinHub's notch) when a recording runs. `startedAt` is a
+/// Unix time while recording and missing otherwise; `recordingStateRequest`
+/// asks for the current state again.
+enum RecordingBroadcast {
+    static let state = Notification.Name("com.version2.snipper.recordingState")
+    static let request = Notification.Name("com.version2.snipper.recordingStateRequest")
+
+    static func post(startedAt: Date?) {
+        DistributedNotificationCenter.default().postNotificationName(
+            state, object: startedAt.map { String($0.timeIntervalSince1970) }, userInfo: nil, deliverImmediately: true)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // ── Shortcuts ─────────────────────────────────────────────────────────
-    // ⇧⌥S snips, ⇧⌥D records (press again to stop), ⇧⌥T grabs text. To rebind,
+    // ⇧⌥S snips, ⇧⌥D records (press again to stop), ⇧⌥T grabs text, ⇧⌥H opens the
+    // history. To rebind,
     // change these constants (key codes are `kVK_ANSI_*`, modifiers are Carbon
     // flags: shiftKey / optionKey / controlKey / cmdKey).
     private let keyCode = UInt32(kVK_ANSI_S)
     private let recordKeyCode = UInt32(kVK_ANSI_D)
     private let textKeyCode = UInt32(kVK_ANSI_T)
+    private let historyKeyCode = UInt32(kVK_ANSI_H)
     private let modifiers = UInt32(shiftKey | optionKey)
     // ──────────────────────────────────────────────────────────────────────
 
@@ -28,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: HotKey?
     private var recordHotKey: HotKey?
     private var textHotKey: HotKey?
+    private var historyHotKey: HotKey?
+    private var history: HistoryWindowController?
+    private var recordingTimer: Timer?
     private var isRecording = false
     private let screenshots = ScreenshotService()
     private lazy var recorder = RecordingService(saveDirectory: screenshots.saveDirectory)
@@ -48,10 +66,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildStatusItem()
         registerHotKey()
         retention.start()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(broadcastRecordingState), name: RecordingBroadcast.request, object: nil)
         screenshots.onCapture = { [weak self] result in
             self?.thumbnail.show(image: result.image,
                                  fileURL: result.url,
                                  isTemporary: result.isTemporary)
+        }
+        screenshots.onPermissionMissing = {
+            let alert = NSAlert()
+            alert.messageText = "Snipper needs Screen Recording access"
+            alert.informativeText = "Turn it on in System Settings, then quit and reopen Snipper."
+            alert.addButton(withTitle: "Open System Settings")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn,
+                  let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+            NSWorkspace.shared.open(url)
         }
         recorder.onCapture = { [weak self] result in
             self?.thumbnail.show(image: result.poster,
@@ -66,9 +97,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Files come from "Open With" and the notch; `snipper://` runs a command.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if url.isFileURL {
+                openEditor(url: url, isTemporary: false)
+                continue
+            }
+            switch url.host {
+            case "capture": capture()
+            case "record": toggleRecording()
+            case "text": captureText()
+            case "history": showHistory()
+            default: break
+            }
+        }
+    }
+
+    @objc private func broadcastRecordingState() {
+        RecordingBroadcast.post(startedAt: recorder.startedAt)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        RecordingBroadcast.post(startedAt: nil)
         // Don't orphan a live recording: stop it and salvage the movie.
         recorder.shutdown()
+    }
+
+    // MARK: - History
+
+    @objc private func showHistory() {
+        if let history {
+            NSApp.activate(ignoringOtherApps: true)
+            history.present()
+            return
+        }
+        let controller = HistoryWindowController(
+            store: HistoryStore(directory: screenshots.saveDirectory), retentionDays: retention.days,
+            onOpen: { [weak self] in self?.openEditor(url: $0, isTemporary: false) },
+            onCapture: { [weak self] in self?.capture() })
+        history = controller
+        host(controller) { [weak self] in self?.history = nil }
     }
 
     // MARK: - Markup editor
@@ -81,8 +150,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("Snipper: couldn't open the editor for \(url.lastPathComponent)")
             return
         }
+        host(controller)
+    }
+
+    /// Show a window and keep it alive until it closes.
+    private func host(_ controller: EditorWindowController, onClose: (() -> Void)? = nil) {
         controller.onClose = { [weak self, weak controller] in
             guard let self, let controller else { return }
+            onClose?()
             self.editors.removeAll { $0 === controller }
             // Back to a menu-bar agent only once the last editor is gone.
             if self.editors.isEmpty { NSApp.setActivationPolicy(.accessory) }
@@ -115,6 +190,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if textHotKey == nil {
             NSLog("Snipper: failed to register ⇧⌥T (already claimed by another app?)")
+        }
+        historyHotKey = HotKey(keyCode: historyKeyCode, modifiers: modifiers) { [weak self] in
+            self?.showHistory()
+        }
+        if historyHotKey == nil {
+            NSLog("Snipper: failed to register ⇧⌥H (already claimed by another app?)")
         }
     }
 
@@ -163,11 +244,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setIcon("stop.circle.fill")
             statusItem.button?.contentTintColor = .systemRed
             recordItem?.title = "Stop Recording"
+            showRecordingTime()
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.showRecordingTime() }
+            RunLoop.main.add(timer, forMode: .common)
+            recordingTimer = timer
         } else {
+            recordingTimer?.invalidate()
+            recordingTimer = nil
+            statusItem.button?.title = ""
             setIcon("camera.viewfinder")
             statusItem.button?.contentTintColor = nil
             recordItem?.title = "Record Selection"
         }
+        broadcastRecordingState()
+    }
+
+    private func showRecordingTime() {
+        guard let start = recorder.startedAt else { return }
+        statusItem.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        statusItem.button?.title = " " + Elapsed.string(Date().timeIntervalSince(start))
     }
 
     // MARK: - Menu bar
@@ -202,6 +297,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         text.target = self
         menu.addItem(text)
 
+        menu.addItem(.separator())
+        let history = NSMenuItem(title: "History", action: #selector(showHistory), keyEquivalent: "h")
+        history.keyEquivalentModifierMask = [.shift, .option]
+        history.target = self
+        menu.addItem(history)
+
+        let reveal = NSMenuItem(title: "Open Save Folder", action: #selector(openFolder), keyEquivalent: "")
+        reveal.target = self
+        menu.addItem(reveal)
+
+        menu.addItem(.separator())
         let audio = NSMenuItem(title: "Record System Audio", action: #selector(toggleAudio), keyEquivalent: "")
         audio.target = self
         audio.state = recorder.capturesAudio ? .on : .off
@@ -209,16 +315,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(audio)
 
         menu.addItem(.separator())
-        menu.addItem(destinationItem("Clipboard + Folder", .both))
-        menu.addItem(destinationItem("Clipboard only", .clipboardOnly))
-        menu.addItem(destinationItem("Folder only", .folderOnly))
+        menu.addItem(destinationItem("Copy and Save to History", .both))
+        menu.addItem(destinationItem("Copy Only", .clipboardOnly))
+        menu.addItem(destinationItem("Save to History Only", .folderOnly))
         refreshDestinationStates()
-
-        menu.addItem(.separator())
-
-        let reveal = NSMenuItem(title: "Open Save Folder", action: #selector(openFolder), keyEquivalent: "")
-        reveal.target = self
-        menu.addItem(reveal)
 
         let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self

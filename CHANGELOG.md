@@ -4,9 +4,24 @@ All notable changes to Snipper are documented here. This project follows
 [Semantic Versioning](https://semver.org) and the
 [Keep a Changelog](https://keepachangelog.com) format.
 
-## [Unreleased]
+## [1.5.0] - 2026-12-23
+
+### Added
+- History (⇧⌥H): every screenshot and recording from the last 30 days, grouped
+  by day. Click one to edit it, drag it into another app, or copy it.
+- Crop and Text tools in the markup editor.
+- The menu bar shows how long a recording has been running.
+- `snipper://capture`, `record`, `text` and `history` links, and a broadcast of
+  the recording state, so WinHub's notch can drive Snipper.
+- `./test.sh` checks the history, naming and exported pictures.
+
+### Changed
+- Save options are named for what they do, and Open Save Folder sits by History.
 
 ### Fixed
+- Small snips opened an editor too narrow for its own toolbar.
+- The editor's toolbar follows dark mode.
+- A capture that fails for lack of Screen Recording access now says so.
 - Closing the markup editor with drawings on the canvas asks before discarding
   them. The red close button used to drop them silently.
 

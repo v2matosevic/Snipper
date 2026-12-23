@@ -16,6 +16,20 @@ enum CaptureFile {
         return formatter
     }()
 
+    /// Whether a file is one of ours. Retention and the history both go by this.
+    static func isCapture(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return (name.hasPrefix("Snip ") && url.pathExtension == "png")
+            || (name.hasPrefix("Recording ") && url.pathExtension == "mov")
+    }
+
+    /// When a capture was taken, from its name.
+    static func date(of url: URL) -> Date? {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let space = name.firstIndex(of: " ") else { return nil }
+        return stamp.date(from: String(name[name.index(after: space)...].prefix(22)))
+    }
+
     /// Move `tempURL` into `directory` under a fresh, non-colliding name.
     ///
     /// Returns nil when the capture could not be saved — never an existing

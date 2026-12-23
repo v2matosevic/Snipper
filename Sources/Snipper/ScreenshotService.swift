@@ -35,6 +35,9 @@ final class ScreenshotService {
     /// Called on the main queue after a successful capture.
     var onCapture: ((Result) -> Void)?
 
+    /// Called when a capture came back empty because macOS blocks screen recording.
+    var onPermissionMissing: (() -> Void)?
+
     /// One interactive capture at a time. A second ⇧⌥S while the crosshair is
     /// already up would otherwise start a competing `screencapture -i`.
     private var isCapturing = false
@@ -111,6 +114,8 @@ final class ScreenshotService {
             DispatchQueue.main.async {
                 self?.isCapturing = false
                 let written = FileManager.default.fileExists(atPath: tempURL.path)
+                // Without the permission every capture fails exactly like a cancel.
+                if !written, !CGPreflightScreenCaptureAccess() { self?.onPermissionMissing?() }
                 completion(written ? tempURL : nil)
             }
         }

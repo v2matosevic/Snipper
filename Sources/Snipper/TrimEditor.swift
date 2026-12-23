@@ -75,10 +75,9 @@ final class TrimEditorWindowController: NSObject, NSWindowDelegate {
     }
 
     private func buildToolbar(width: CGFloat, y: CGFloat) -> NSView {
-        let bar = NSView(frame: NSRect(x: 0, y: y, width: width, height: toolbarHeight))
+        let bar = FilledView(.windowBackgroundColor)
+        bar.frame = NSRect(x: 0, y: y, width: width, height: toolbarHeight)
         bar.autoresizingMask = [.width, .minYMargin]
-        bar.wantsLayer = true
-        bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
 
         let path = NSButton(image: NSImage(systemSymbolName: "folder",
                                            accessibilityDescription: "Copy Path")!,
