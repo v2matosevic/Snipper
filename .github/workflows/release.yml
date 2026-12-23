@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -37,24 +37,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          printf '%s\n' \
-            "Snipper — Windows-style ⇧⌥S region screenshots for macOS," \
-            "⇧⌥D screen recording with trim and system audio, and ⇧⌥T to copy" \
-            "the text out of anything on screen." \
-            "" \
-            "See CHANGELOG.md for what's new in this version." \
-            "" \
-            "### Install" \
-            "1. Unzip and move **Snipper.app** to /Applications." \
-            "2. This build is **ad-hoc signed** (no Apple Developer ID, not notarized)," \
-            "   so macOS Gatekeeper warns on first launch. Either:" \
-            "   - right-click **Snipper.app** → **Open** → **Open**, or" \
-            "   - run: \`xattr -dr com.apple.quarantine /Applications/Snipper.app\`" \
-            "3. Press **⇧⌥S**, enable Snipper under System Settings → Privacy &" \
-            "   Security → Screen Recording, then relaunch it." \
-            "" \
-            "Building from source keeps it stably signed — see the README." \
-            > notes.md
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="## [$VERSION]" 'index($0, v) == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          cat >> notes.md <<'NOTES'
+
+          ### Install
+          Needs macOS 13 or later on Apple silicon. Unzip and move Snipper.app to
+          /Applications. The app isn't notarized by Apple, so macOS blocks the
+          first launch. To allow it, run:
+
+              xattr -dr com.apple.quarantine /Applications/Snipper.app
+
+          Then press ⇧⌥S, turn Snipper on in System Settings > Privacy & Security >
+          Screen Recording, and reopen it. After an update you may have to turn it
+          on again.
+          NOTES
           gh release create "$GITHUB_REF_NAME" Snipper.zip \
             --title "Snipper $GITHUB_REF_NAME" \
             --notes-file notes.md
