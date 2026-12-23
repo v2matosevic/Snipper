@@ -55,7 +55,8 @@ the familiar crosshair (drag a region, or press **Space** to grab a whole window
 
 ## Requirements
 
-- macOS 13 (Ventura) or later.
+- macOS 13 (Ventura) or later. The download is for Apple silicon; on an Intel
+  Mac, build from source.
 - Xcode **Command Line Tools** with a Swift 5.9+ toolchain
   (`xcode-select --install`) — full Xcode not needed.
 
